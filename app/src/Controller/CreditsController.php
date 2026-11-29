@@ -23,7 +23,8 @@ use Slim\Views\PhpRenderer;
 
 /**
  * Play-credit top-up for ticket members (single pack: 5 credits). On paid
- * order, fulfillment adds the credits to BJ book_card_tickets.
+ * order, fulfillment adds the credits to BJ book_card_tickets. Refused to
+ * anyone not on the Formule Tickets (see onTicketFormula()).
  */
 final class CreditsController
 {
@@ -48,15 +49,7 @@ final class CreditsController
         $bjUser = $this->bj->get('users/' . $sessionUser['bj_user_id'])['user'];
         $pack = $this->pricing->ticketPack(Season::fromDate(new DateTimeImmutable()));
 
-        return $this->renderer->render($response, 'pages/credits.php', [
-            'title'   => 'Crédits de jeu',
-            'csrf'    => Csrf::token(),
-            'user'    => $bjUser,
-            'pack'    => $pack,
-            'reglementHtml' => $this->reglement->html(),
-            'shoesPolicyImageUrl' => $this->shoesPolicyImage->url(),
-            'errors'  => [],
-        ]);
+        return $this->renderPage($response, $bjUser, $pack, [], $this->onTicketFormula($bjUser));
     }
 
     public function startCheckout(Request $request, Response $response): Response
@@ -68,6 +61,9 @@ final class CreditsController
         }
 
         $bjUser = $this->bj->get('users/' . $sessionUser['bj_user_id'])['user'];
+        if (!$this->onTicketFormula($bjUser)) {
+            return $response->withStatus(302)->withHeader('Location', '/espace/credits');
+        }
         $pack = $this->pricing->ticketPack(Season::fromDate(new DateTimeImmutable()));
 
         $consentErrors = [];
@@ -78,15 +74,7 @@ final class CreditsController
             $consentErrors[] = 'Merci de confirmer avoir pris connaissance des règles chaussures pour continuer.';
         }
         if ($consentErrors !== []) {
-            return $this->renderer->render($response, 'pages/credits.php', [
-                'title'  => 'Crédits de jeu',
-                'csrf'   => Csrf::token(),
-                'user'   => $bjUser,
-                'pack'   => $pack,
-                'reglementHtml' => $this->reglement->html(),
-                'shoesPolicyImageUrl' => $this->shoesPolicyImage->url(),
-                'errors' => $consentErrors,
-            ]);
+            return $this->renderPage($response, $bjUser, $pack, $consentErrors);
         }
         $this->auditLog->log((string) $bjUser['email'], 'reglement_interieur.accepted', 'bj_user', (string) $bjUser['user_id'], ['kind' => 'credits']);
         $this->auditLog->log((string) $bjUser['email'], 'shoes_policy.accepted', 'bj_user', (string) $bjUser['user_id'], ['kind' => 'credits']);
@@ -116,18 +104,36 @@ final class CreditsController
                 $returnUrl,
             );
         } catch (\RuntimeException $e) {
-            return $this->renderer->render($response, 'pages/credits.php', [
-                'title'  => 'Crédits de jeu',
-                'csrf'   => Csrf::token(),
-                'user'   => $bjUser,
-                'pack'   => $pack,
-                'reglementHtml' => $this->reglement->html(),
-                'shoesPolicyImageUrl' => $this->shoesPolicyImage->url(),
-                'errors' => [$e->getMessage()],
-            ]);
+            return $this->renderPage($response, $bjUser, $pack, [$e->getMessage()]);
         }
 
         $this->orders->update((int) $order['id'], ['checkout_id' => $checkout['checkout_id']]);
         return $response->withStatus(302)->withHeader('Location', $checkout['url']);
+    }
+
+    /**
+     * Credits are the Formule Tickets' own top-up: only a member whose Balle
+     * Jaune subscription is that formula may buy them — the same rule that
+     * shows the dashboard's button. Anyone else (a lapsed yearly member, say)
+     * would pay for credits while staying on a formula that isn't theirs.
+     */
+    private function onTicketFormula(array $bjUser): bool
+    {
+        $name = array_search((int) ($bjUser['subscription_id'] ?? 0), $this->subscriptions->map(), true);
+        return PricingService::isTicketSubscription(is_string($name) ? $name : '');
+    }
+
+    private function renderPage(Response $response, array $bjUser, array $pack, array $errors, bool $eligible = true): Response
+    {
+        return $this->renderer->render($response, 'pages/credits.php', [
+            'title'    => 'Crédits de jeu',
+            'csrf'     => Csrf::token(),
+            'user'     => $bjUser,
+            'pack'     => $pack,
+            'eligible' => $eligible,
+            'reglementHtml' => $this->reglement->html(),
+            'shoesPolicyImageUrl' => $this->shoesPolicyImage->url(),
+            'errors'   => $errors,
+        ]);
     }
 }

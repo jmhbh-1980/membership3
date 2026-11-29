@@ -1,4 +1,4 @@
-<?php /** @var array $user, $pack, $errors; @var string $reglementHtml; @var ?string $shoesPolicyImageUrl */ ?>
+<?php /** @var array $user, $pack, $errors; @var bool $eligible; @var string $reglementHtml; @var ?string $shoesPolicyImageUrl */ ?>
 <h1>Crédits de jeu</h1>
 
 <?php if ($errors !== []): ?>
@@ -9,6 +9,13 @@
     <tr><th>Solde actuel</th><td><strong><?= htmlspecialchars(number_format((float) ($user['book_card_tickets'] ?? 0), 0, ',', ' '), ENT_QUOTES) ?></strong> crédit(s)</td></tr>
 </table>
 
+<?php if (!$eligible): ?>
+    <div class="alert">
+        <p>La recharge de crédits de jeu est réservée aux adhérents de la Formule Tickets.
+            Pour reprendre votre adhésion, passez par le renouvellement depuis votre espace, ou contactez le club.</p>
+    </div>
+    <p><a class="btn" href="/espace">Retour à mon espace</a></p>
+<?php else: ?>
 <h2>Recharger</h2>
 <table class="details">
     <tr><th><?= htmlspecialchars($pack['label'], ENT_QUOTES) ?></th>
@@ -24,3 +31,4 @@
     <button type="submit">Acheter <?= (int) $pack['tickets'] ?> crédits — <?= number_format((float) $pack['price'], 2, ',', ' ') ?> €</button>
 </form>
 <p class="muted">Le solde est mis à jour immédiatement après paiement. Un crédit = une séance.</p>
+<?php endif; ?>
