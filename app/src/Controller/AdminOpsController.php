@@ -154,10 +154,16 @@ final class AdminOpsController
         $seasons = $this->renewals->seasonsOnRecord();
         $seasonFilter = self::seasonFrom($seasons, (int) ($query['saison'] ?? 0));
         $licenceFilter = isset(LicenceKinds::LABELS[$query['licence'] ?? '']) ? (string) $query['licence'] : null;
+        $lessonsOnly = !empty($query['cours']);
+        $jeunesOnly = !empty($query['jeunes']);
+        // Lessons and age both belong to a season: the one picked, or the one in progress.
+        $filterSeason = $seasonFilter ?? Season::fromDate(new DateTimeImmutable());
 
         $users = [];
         $validSeasons = [];
         $kindCounts = null;
+        $lessonsCount = null;
+        $jeunesCount = null;
         if ($searched) {
             $users = $this->boards->directory($search);
             $validSeasons = $this->renewals->validSeasonLabelsFor($users);
@@ -169,9 +175,18 @@ final class AdminOpsController
             }
             $users = $this->withFederationExport($users);
             $kindCounts = array_count_values(array_map(static fn (array $u): string => $u['licenceKind']['kind'], $users));
-            if ($licenceFilter !== null) {
-                $users = array_values(array_filter($users, static fn (array $u): bool => $u['licenceKind']['kind'] === $licenceFilter));
+            $enrolled = $this->orders->lessonEnrolledIds($filterSeason->startYear);
+            foreach ($users as &$u) {
+                $u['inLessons'] = isset($enrolled[(int) $u['user_id']]);
+                $u['isJeune'] = $this->isJeuneFor($u, $filterSeason);
             }
+            unset($u);
+            $lessonsCount = count(array_filter($users, static fn (array $u): bool => $u['inLessons']));
+            $jeunesCount = count(array_filter($users, static fn (array $u): bool => $u['isJeune']));
+            $users = array_values(array_filter($users, static fn (array $u): bool =>
+                ($licenceFilter === null || $u['licenceKind']['kind'] === $licenceFilter)
+                && (!$lessonsOnly || $u['inLessons'])
+                && (!$jeunesOnly || $u['isJeune'])));
             $users = self::sortByName($this->withCouples($this->withResidence($users)));
         }
         $namesById = array_flip($this->subscriptions->map());
@@ -196,12 +211,28 @@ final class AdminOpsController
             'seasonFilter' => $seasonFilter,
             'licenceFilter' => $licenceFilter,
             'kindCounts'   => $kindCounts,
+            'lessonsOnly'  => $lessonsOnly,
+            'jeunesOnly'   => $jeunesOnly,
+            'filterSeason' => $filterSeason,
+            'lessonsCount' => $lessonsCount,
+            'jeunesCount'  => $jeunesCount,
             'users'        => $users,
             'namesById'    => $namesById,
             'validSeasons' => $validSeasons,
             'exportEmpty'  => isset($query['export-vide']),
             'season'       => Season::fromDate(new DateTimeImmutable()),
         ]);
+    }
+
+    /**
+     * Young enough for the Jeune formula that season — under 19 on 1 September
+     * (PricingService::isJeune()), from the BJ birthday. A member with no
+     * birthday on file (BJ answers the zero date) is not counted as one.
+     */
+    private function isJeuneFor(array $user, Season $season): bool
+    {
+        $birthday = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($user['birthday'] ?? ''));
+        return $birthday !== false && (int) $birthday->format('Y') >= 1900 && $this->pricing->isJeune($birthday, $season);
     }
 
     /** @param Season[] $seasons the choices offered; null when $startYear isn't one of them ("Toutes les saisons") */
@@ -347,6 +378,8 @@ final class AdminOpsController
             'q'           => mb_substr(trim((string) ($body['q'] ?? '')), 0, 100),
             'saison'      => (int) ($body['saison'] ?? 0) ?: null,
             'licence'     => isset(LicenceKinds::LABELS[$body['licence'] ?? '']) ? (string) $body['licence'] : null,
+            'cours'       => !empty($body['cours']) ? 1 : null,
+            'jeunes'      => !empty($body['jeunes']) ? 1 : null,
             'export-vide' => 1,
         ]));
     }

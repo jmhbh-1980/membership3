@@ -6,6 +6,9 @@
  * @var ?App\Service\Season $seasonFilter  only members covered for this season; null = every season
  * @var ?string $licenceFilter  only this licence type (a LicenceKinds::LABELS key); null = every type
  * @var ?array<string, int> $kindCounts  rows per licence type before that filter; null until a search is sent
+ * @var bool $lessonsOnly, $jeunesOnly  only members enrolled in group lessons / young enough for the Jeune formula
+ * @var App\Service\Season $filterSeason  the season those two are read for: the one picked, else the one in progress
+ * @var ?int $lessonsCount, $jeunesCount  rows that would match each, before the licence/lessons/jeunes filters
  * @var array[] $users  BJ users, each with licenceKind {kind, detail}, federationMissing, federationBlocker and
  *                      federationExportable (what the FFSquash file can carry — see AdminOpsController::withFederationExport())
  * @var array $namesById, $validSeasons
@@ -45,6 +48,12 @@ $kindLabels = \App\Service\LicenceKinds::LABELS;
         <?php endforeach; ?>
     </select>
     <span class="muted" id="licence-hint">Celui du fichier de la fédération : la licence à prendre pour la saison en cours.</span>
+    <label class="choice"><input type="checkbox" name="cours" value="1" <?= $lessonsOnly ? 'checked' : '' ?> aria-describedby="season-filters-hint">
+        Inscrits aux cours collectifs<?= $lessonsCount !== null ? ' (' . $lessonsCount . ')' : '' ?></label>
+    <label class="choice"><input type="checkbox" name="jeunes" value="1" <?= $jeunesOnly ? 'checked' : '' ?> aria-describedby="season-filters-hint">
+        Jeunes : moins de 19 ans au 1<sup>er</sup> septembre<?= $jeunesCount !== null ? ' (' . $jeunesCount . ')' : '' ?></label>
+    <span class="muted" id="season-filters-hint">Pour la saison choisie, ou la saison en cours avec « Toutes les saisons ».
+        Les cours sont inclus dans la formule Jeune : un jeune n'apparaît donc pas parmi les inscrits aux cours collectifs.</span>
     <button type="submit" class="btn-small">Rechercher</button>
 </form>
 
@@ -52,6 +61,8 @@ $kindLabels = \App\Service\LicenceKinds::LABELS;
 $scope = array_filter([
     $seasonFilter !== null ? 'saison ' . $seasonFilter->label() : null,
     $licenceFilter !== null ? 'licence ' . $kindLabels[$licenceFilter] : null,
+    $lessonsOnly ? 'cours collectifs ' . $filterSeason->label() : null,
+    $jeunesOnly ? 'jeunes ' . $filterSeason->label() : null,
     $search !== '' ? 'recherche « ' . $search . ' »' : null,
 ]);
 ?>
@@ -68,6 +79,8 @@ $scope = array_filter([
             <input type="hidden" name="q" value="<?= htmlspecialchars($search, ENT_QUOTES) ?>">
             <input type="hidden" name="saison" value="<?= $seasonFilter?->startYear ?? '' ?>">
             <input type="hidden" name="licence" value="<?= htmlspecialchars($licenceFilter ?? '', ENT_QUOTES) ?>">
+            <input type="hidden" name="cours" value="<?= $lessonsOnly ? 1 : '' ?>">
+            <input type="hidden" name="jeunes" value="<?= $jeunesOnly ? 1 : '' ?>">
         </form>
 
         <div class="table-scroll">
@@ -87,7 +100,9 @@ $scope = array_filter([
                     ]) ?>
                         <?php if ($u['couple'] !== null): ?><br><?= $this->fetch('partials/couple_partner.php', ['partner' => $u['couple']['partner']]) ?><?php endif; ?></td>
                     <td><?= htmlspecialchars($u['email'], ENT_QUOTES) ?></td>
-                    <td><?= htmlspecialchars($namesById[(int) $u['subscription_id']] ?? '—', ENT_QUOTES) ?></td>
+                    <td><?= htmlspecialchars($namesById[(int) $u['subscription_id']] ?? '—', ENT_QUOTES) ?>
+                        <?php if ($u['inLessons']): ?><br><span class="muted">cours collectifs <?= htmlspecialchars($filterSeason->label(), ENT_QUOTES) ?></span><?php endif; ?>
+                        <?php if ($u['isJeune']): ?><br><span class="muted">jeune en <?= htmlspecialchars($filterSeason->label(), ENT_QUOTES) ?></span><?php endif; ?></td>
                     <td><?= ($u['subscription_date_end'] ?? '') !== '' && $u['subscription_date_end'] !== '0000-00-00' ? date('d/m/Y', strtotime($u['subscription_date_end'])) : '—' ?></td>
                     <td><?= ($u['subscription_paid'] ?? 0) ? '✔' : '✗' ?></td>
                     <td><?= $vs['seasons'] !== [] ? htmlspecialchars(implode(', ', $vs['seasons']), ENT_QUOTES) : '—' ?>

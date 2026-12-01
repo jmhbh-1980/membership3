@@ -375,6 +375,22 @@ class OrderRepository
         $stmt->execute([$seasonStartYear, $bjUserId, $firstname, $lastname, $email, $orderId]);
     }
 
+    /**
+     * Everyone enrolled in group lessons for a season, as a set — the
+     * Adhérents search filters on it. Jeune members are never in it: their
+     * formula includes the lessons, so no enrollment is ever written for them.
+     *
+     * @return array<int, true> keyed by bj_user_id
+     */
+    public function lessonEnrolledIds(int $seasonStartYear): array
+    {
+        $stmt = $this->db->pdo()->prepare(
+            'SELECT DISTINCT bj_user_id FROM lesson_enrollments WHERE season_start_year = ? AND bj_user_id > 0'
+        );
+        $stmt->execute([$seasonStartYear]);
+        return array_fill_keys(array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)), true);
+    }
+
     public function isEnrolledInLessons(int $bjUserId, int $seasonStartYear): bool
     {
         $stmt = $this->db->pdo()->prepare(
