@@ -49,6 +49,7 @@ final class AuthServiceTest extends TestCase
     {
         $this->db->pdo()->prepare('DELETE FROM settings WHERE name = ?')->execute([self::SETTING_KEY]);
         $this->db->pdo()->prepare('DELETE FROM magic_tokens WHERE email = ?')->execute([self::TEST_EMAIL]);
+        $this->db->pdo()->prepare("DELETE FROM audit_log WHERE actor = ? AND action = 'auth.admin_revoked'")->execute([self::TEST_EMAIL]);
         $_SESSION = [];
     }
 
@@ -234,5 +235,110 @@ final class AuthServiceTest extends TestCase
         self::loggedInAs(AuthService::ROLE_ADMIN);
 
         self::assertSame('/admin', AuthService::landingAfterLogin());
+    }
+    /** A BJ client answering from a fixed user map, or failing like an outage. */
+    private function authWithBj(?array $user, bool $down = false): AuthService
+    {
+        $logger = new Logger(sys_get_temp_dir() . '/auth_service_test.log');
+        $bj = new class ($user, $down, $logger) extends BalleJauneClient {
+            public int $userCalls = 0;
+            public function __construct(private readonly ?array $user, private readonly bool $down, Logger $logger)
+            {
+                parent::__construct('http://example.invalid', '', $logger);
+            }
+            public function get(string $path, array $query = []): array
+            {
+                if ($path === 'roles') {
+                    return ['roles' => [['acl_id' => 1, 'name' => 'Administrateur'], ['acl_id' => 2, 'name' => 'Membre']]];
+                }
+                $this->userCalls++;
+                if ($this->down) {
+                    throw new \App\Service\BalleJaune\BalleJauneException('Balle Jaune injoignable');
+                }
+                return $this->user === null ? [] : ['user' => $this->user];
+            }
+        };
+        $this->bjStub = $bj;
+        return new AuthService($this->db, $bj, $logger, new AuditLogRepository($this->db), $this->settings);
+    }
+
+    private ?BalleJauneClient $bjStub = null;
+
+    private static function adminSession(int $checkedAt): array
+    {
+        return ['bj_user_id' => 999999001, 'email' => self::TEST_EMAIL, 'role' => AuthService::ROLE_ADMIN, 'login_at' => '2026-01-01 00:00:00', 'role_checked_at' => $checkedAt];
+    }
+
+    public function testARecentlyCheckedAdminIsNotAskedAgain(): void
+    {
+        $auth = $this->authWithBj(['user_id' => 999999001, 'acl_id' => 2]);
+        $_SESSION['user'] = self::adminSession(time() - 10);
+
+        $auth->revalidateAdmin();
+
+        self::assertSame(0, $this->bjStub->userCalls);
+        self::assertSame(AuthService::ROLE_ADMIN, $_SESSION['user']['role']);
+    }
+
+    public function testAnAdminDemotedInBalleJauneLosesAdminOnTheNextCheck(): void
+    {
+        $auth = $this->authWithBj(['user_id' => 999999001, 'acl_id' => 2]);
+        $_SESSION['user'] = self::adminSession(time() - AuthService::ADMIN_ROLE_RECHECK_SECONDS - 1);
+
+        $auth->revalidateAdmin();
+
+        self::assertSame(AuthService::ROLE_MEMBER, $_SESSION['user']['role']);
+    }
+
+    public function testADemotedAndSuspendedAdminIsLoggedOut(): void
+    {
+        $auth = $this->authWithBj(['user_id' => 999999001, 'acl_id' => 2, 'suspend_date' => '2026-11-30 12:00:00']);
+        $_SESSION['user'] = self::adminSession(0);
+
+        $auth->revalidateAdmin();
+
+        self::assertArrayNotHasKey('user', $_SESSION);
+    }
+
+    public function testAnAdminWhoseBalleJauneUserIsGoneIsLoggedOut(): void
+    {
+        $auth = $this->authWithBj(null);
+        $_SESSION['user'] = self::adminSession(0);
+
+        $auth->revalidateAdmin();
+
+        self::assertArrayNotHasKey('user', $_SESSION);
+    }
+
+    public function testAStillAdminSessionIsRestampedAndKept(): void
+    {
+        $auth = $this->authWithBj(['user_id' => 999999001, 'acl_id' => 1]);
+        $_SESSION['user'] = self::adminSession(0);
+
+        $auth->revalidateAdmin();
+
+        self::assertSame(AuthService::ROLE_ADMIN, $_SESSION['user']['role']);
+        self::assertGreaterThan(time() - 5, $_SESSION['user']['role_checked_at']);
+    }
+
+    public function testABalleJauneOutageKeepsTheAdminSessionAndRetriesNextTime(): void
+    {
+        $auth = $this->authWithBj(null, down: true);
+        $_SESSION['user'] = self::adminSession(0);
+
+        $auth->revalidateAdmin();
+
+        self::assertSame(AuthService::ROLE_ADMIN, $_SESSION['user']['role']);
+        self::assertSame(0, $_SESSION['user']['role_checked_at']);
+    }
+
+    public function testMemberSessionsAreNeverRechecked(): void
+    {
+        $auth = $this->authWithBj(['user_id' => 999999001, 'acl_id' => 2]);
+        $_SESSION['user'] = ['role' => AuthService::ROLE_MEMBER, 'bj_user_id' => 999999001];
+
+        $auth->revalidateAdmin();
+
+        self::assertSame(0, $this->bjStub->userCalls);
     }
 }

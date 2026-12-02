@@ -40,6 +40,7 @@ final class CreditsController
         private readonly ShoesPolicyImageService $shoesPolicyImage,
         private readonly AuditLogRepository $auditLog,
         private readonly PhpRenderer $renderer,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -94,8 +95,7 @@ final class CreditsController
             ['tickets' => (int) $pack['tickets']],
         );
 
-        $uri = $request->getUri();
-        $returnUrl = $uri->getScheme() . '://' . $uri->getAuthority() . '/paiement/retour/' . $order['checkout_reference'];
+        $returnUrl = $this->publicUrl->to('/paiement/retour/' . $order['checkout_reference']);
         try {
             $checkout = $this->sumup->createCheckout(
                 $order['checkout_reference'],

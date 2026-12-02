@@ -39,6 +39,7 @@ $container->set(\App\Service\FederationLicenceExport::class, fn () => new \App\S
 $container->set(\App\Service\JoinWelcome::class, fn () => new \App\Service\JoinWelcome(
     $settings['club']['whatsapp'] ?? '',
 ));
+$container->set(\App\Support\PublicUrl::class, fn () => new \App\Support\PublicUrl($settings['public_url']));
 $container->set(\App\Service\AdminNotifier::class, fn (Container $c) => new \App\Service\AdminNotifier(
     $c->get(\App\Service\Mailer::class),
     $c->get(Logger::class),
@@ -158,6 +159,7 @@ $container->set(\App\Controller\PaymentController::class, fn (Container $c) => n
     $settings['debug'],
     $c->get(\App\Service\JoinWelcome::class),
     $c->get(\App\Service\AdminNotifier::class),
+    $c->get(\App\Support\PublicUrl::class),
 ));
 $container->set(\App\Service\Mailer::class, fn (Container $c) => new \App\Service\Mailer(
     $settings['smtp'],
@@ -173,6 +175,7 @@ $container->set(\App\Controller\AuthController::class, fn (Container $c) => new 
     $c->get(Logger::class),
     $settings['debug'],
     $c->get(\App\Service\Auth\WebauthnService::class),
+    $c->get(\App\Support\PublicUrl::class),
 ));
 $container->set(PhpRenderer::class, function (Container $c) use ($settings) {
     $renderer = new PhpRenderer($settings['paths']['templates']);

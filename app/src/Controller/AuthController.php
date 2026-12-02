@@ -24,6 +24,7 @@ final class AuthController
         private readonly Logger $logger,
         private readonly bool $debug,
         private readonly WebauthnService $webauthn,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -80,8 +81,7 @@ final class AuthController
                 $bjUserId = count($candidates) === 1 ? (int) $candidates[0]['user_id'] : 0;
                 $issued = $this->auth->createToken($email, $bjUserId, $ip);
                 if ($issued !== null) {
-                    $uri = $request->getUri();
-                    $link = $uri->getScheme() . '://' . $uri->getAuthority() . '/connexion/verifier?token=' . $issued['token'];
+                    $link = $this->publicUrl->to('/connexion/verifier?token=' . $issued['token']);
                     $greeting = $bjUserId !== 0 ? ('Bonjour ' . htmlspecialchars($candidates[0]['firstname'] ?? '', ENT_QUOTES) . ',') : 'Bonjour,';
                     $this->mailer->send(
                         $email,

@@ -51,6 +51,7 @@ final class PaymentController
         private readonly bool $debug,
         private readonly \App\Service\JoinWelcome $joinWelcome,
         private readonly \App\Service\AdminNotifier $notifier,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -223,9 +224,12 @@ final class PaymentController
                 'type' => $l->type, 'label' => $l->label, 'amount' => $l->amount,
                 'baseAmount' => $l->baseAmount, 'personIndex' => $l->personIndex,
             ], $quote->lines),
-            // How many credits this price bought, frozen with it: fulfillment
-            // credits exactly this even if the pack changes in between.
-            meta: $isTickets ? ['tickets' => (int) $this->pricing->ticketPack(new Season((int) $app['season_start_year']))['tickets']] : [],
+            // What this price bought, frozen with it: fulfillment credits
+            // exactly these tickets and enrols exactly these lessons, even if
+            // the pack changes or the applicant edits the cart options after
+            // the checkout was created.
+            meta: ['lessonsCount' => (int) $app['lessons_count']]
+                + ($isTickets ? ['tickets' => (int) $this->pricing->ticketPack(new Season((int) $app['season_start_year']))['tickets']] : []),
             promoCodeId: $promoResolved['promo']['id'] ?? null,
             discountAmount: $discountLine !== null ? -$discountLine->amount : 0.0,
             paymentMethod: $paymentMethod,
@@ -486,7 +490,6 @@ final class PaymentController
 
     private function baseUrl(Request $request): string
     {
-        $uri = $request->getUri();
-        return $uri->getScheme() . '://' . $uri->getAuthority();
+        return $this->publicUrl->base();
     }
 }

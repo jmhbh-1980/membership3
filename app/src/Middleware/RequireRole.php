@@ -28,6 +28,7 @@ final class RequireRole implements MiddlewareInterface
     public function process(Request $request, RequestHandlerInterface $handler): Response
     {
         $this->auth->clearIfInvalidated();
+        $this->auth->revalidateAdmin();
         $user = AuthService::currentUser();
 
         if ($user === null) {

@@ -75,6 +75,7 @@ final class AdminOpsController
         private readonly AdminBoards $boards,
         private readonly FederationLicenceExport $federationExport,
         private readonly ManualOrderService $manualOrders,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -1180,8 +1181,7 @@ final class AdminOpsController
 
     private function baseUrl(Request $request): string
     {
-        $uri = $request->getUri();
-        return $uri->getScheme() . '://' . $uri->getAuthority();
+        return $this->publicUrl->base();
     }
 
     // ── Student-discount approvals ────────────────────────────────────────
@@ -1454,8 +1454,49 @@ final class AdminOpsController
         }
 
         $orderId = (int) $order['id'];
-        $this->orders->update($orderId, ['status' => $status]);
+
+        // An online order still pending (or 'failed', which SumUp lets the
+        // payer retry on the same checkout) can be paid after we cancel it.
+        // Settle it first — if the member did pay, it gets fulfilled and the
+        // cancel below is refused — then deactivate the checkout so it can't
+        // be paid afterwards. If SumUp can't be reached, refuse the cancel
+        // rather than strand a payment that may already be in flight.
+        $liveCheckout = $status === 'canceled'
+            && in_array($order['status'], ['pending', 'failed'], true)
+            && (string) ($order['checkout_id'] ?? '') !== '';
+        if ($liveCheckout) {
+            try {
+                $this->settlement->settle($order);
+            } catch (\Throwable $e) {
+                $this->logger->error('admin', 'Cancel refused: checkout status unknown', ['order_id' => $orderId, 'error' => $e->getMessage()]);
+                return false;
+            }
+            $order = $this->orders->findById($orderId) ?? $order;
+            if (!in_array($order['status'], ['pending', 'failed'], true)) {
+                return false;
+            }
+        }
+
+        // Compare-and-set: a webhook settling the order between the read and
+        // this write must win, not be overwritten by the admin's label.
+        if (!$this->orders->transition($orderId, (string) $order['status'], $status)) {
+            return false;
+        }
         $this->audit($adminEmail, $auditAction, $orderId, ['from' => $order['status']], 'order');
+
+        if ($liveCheckout) {
+            $this->sumup->deactivateCheckout((string) $order['checkout_id']);
+        }
+
+        // Cancelling or refunding any order of an installment plan stops the
+        // plan, or bin/charge-installments.php would keep charging the card.
+        if (in_array($status, ['canceled', 'refunded'], true) && ($order['installment_plan_id'] ?? null) !== null) {
+            $plan = $this->installmentPlans->findById((int) $order['installment_plan_id']);
+            if ($plan !== null && $plan['status'] === 'active') {
+                $this->installmentPlans->markStatus((int) $plan['id'], 'canceled');
+                $this->audit($adminEmail, 'installment_plan.canceled', (int) $plan['id'], ['order_id' => $orderId, 'order_status' => $status], 'installment_plan');
+            }
+        }
 
         return true;
     }

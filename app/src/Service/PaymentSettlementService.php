@@ -50,8 +50,19 @@ final class PaymentSettlementService
 
         $checkout = $this->sumup->checkoutStatus($order);
         if ($checkout['status'] === 'PAID') {
-            if (!$this->orders->transition((int) $order['id'], 'pending', 'paid')) {
-                $this->orders->transition((int) $order['id'], 'failed', 'paid');
+            if (!$this->orders->transition((int) $order['id'], 'pending', 'paid')
+                && !$this->orders->transition((int) $order['id'], 'failed', 'paid')) {
+                $current = $this->orders->findById((int) $order['id']) ?? $order;
+                if ($current['status'] !== 'paid') {
+                    // Canceled by an admin before it was ever fulfilled, and
+                    // the member paid anyway: never silently swallow real
+                    // money. (Refunded/processed/fulfilled-then-canceled
+                    // orders were paid and fulfilled normally — nothing new.)
+                    if ($current['status'] === 'canceled' && empty($current['fulfilled_at'])) {
+                        $this->alertPaidAfterClose($current, $checkout['transactionCode']);
+                    }
+                    return;
+                }
             }
         } elseif ($checkout['status'] === 'FAILED') {
             $this->orders->transition((int) $order['id'], 'pending', 'failed');
@@ -75,6 +86,29 @@ final class PaymentSettlementService
             }
             return $o;
         });
+    }
+
+    /**
+     * SumUp reports PAID for an order we no longer treat as payable. Flagged
+     * once in meta (settle() runs on every return/webhook hit), audited and
+     * emailed to the club, which decides between refunding and fulfilling.
+     */
+    private function alertPaidAfterClose(array $order, ?string $transactionCode): void
+    {
+        $meta = json_decode((string) ($order['meta'] ?? '{}'), true) ?: [];
+        if (!empty($meta['paidAfterClose'])) {
+            return;
+        }
+        $meta['paidAfterClose'] = true;
+        if ($transactionCode !== null) {
+            $meta['transactionCode'] = $transactionCode;
+        }
+        $this->orders->update((int) $order['id'], ['meta' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+        $this->logger->error('payment', 'Payment received on a closed order', ['order_id' => $order['id'], 'status' => $order['status']]);
+        $this->auditLog->log('system', 'order.paid_after_close', 'order', (string) $order['id'], [
+            'status' => $order['status'], 'amount' => $order['amount'],
+        ]);
+        $this->notifier->paidAfterClose($order);
     }
 
     /**

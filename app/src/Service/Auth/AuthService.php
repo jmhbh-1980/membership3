@@ -197,6 +197,7 @@ class AuthService
             'lastname'   => (string) ($bjUser['lastname'] ?? ''),
             'role'       => $this->roleForUser($bjUser),
             'login_at'   => (new DateTimeImmutable())->format('Y-m-d H:i:s'),
+            'role_checked_at' => time(),
         ];
         $this->logger->info('auth', 'Login', ['bj_user_id' => $_SESSION['user']['bj_user_id'], 'role' => $_SESSION['user']['role']]);
         // Member logins aren't audited — too high-volume to be a meaningful signal
@@ -284,6 +285,52 @@ class AuthService
         if ($invalidatedAt !== null && ($user['login_at'] ?? '') < $invalidatedAt) {
             $this->logout();
         }
+    }
+
+    /** How long an admin session trusts its cached role before asking BJ again. */
+    public const int ADMIN_ROLE_RECHECK_SECONDS = 300;
+
+    /**
+     * The role is resolved once at login and the session lives 30 days, so
+     * without this an admin demoted (or a non-admin suspended) in Balle Jaune
+     * would keep backups, exports, refunds and impersonation until the cookie
+     * expired. Every ADMIN_ROLE_RECHECK_SECONDS an admin session re-reads its
+     * BJ user: no longer Administrateur → downgraded to member (and logged out
+     * if BJ suspends them, the same rule login applies); user gone → logged
+     * out. A BJ outage keeps the session as it was and retries on the next
+     * request, so admins are never locked out by BJ being down.
+     */
+    public function revalidateAdmin(): void
+    {
+        $user = $_SESSION['user'] ?? null;
+        if ($user === null || ($user['role'] ?? '') !== self::ROLE_ADMIN) {
+            return;
+        }
+        $checkedAt = (int) ($user['role_checked_at'] ?? 0);
+        if (time() - $checkedAt < self::ADMIN_ROLE_RECHECK_SECONDS) {
+            return;
+        }
+
+        try {
+            $bjUser = $this->bj->get('users/' . (int) $user['bj_user_id'])['user'] ?? null;
+            $role = $bjUser === null ? null : $this->roleForUser($bjUser);
+        } catch (\Throwable $e) {
+            $this->logger->error('auth', 'Admin role recheck failed, will retry', ['bj_user_id' => $user['bj_user_id'], 'error' => $e->getMessage()]);
+            return;
+        }
+
+        if ($role === self::ROLE_ADMIN) {
+            $_SESSION['user']['role_checked_at'] = time();
+            return;
+        }
+
+        $this->auditLog->log((string) $user['email'], 'auth.admin_revoked', 'bj_user', (string) $user['bj_user_id']);
+        $this->logger->info('auth', 'Admin role no longer granted by BJ', ['bj_user_id' => $user['bj_user_id']]);
+        if ($bjUser === null || $this->isSuspended($bjUser)) {
+            $this->logout();
+            return;
+        }
+        $_SESSION['user']['role'] = self::ROLE_MEMBER;
     }
 
     public static function currentUser(): ?array

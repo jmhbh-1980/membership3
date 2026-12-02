@@ -73,6 +73,7 @@ final class RenewalController
         private readonly PhpRenderer $renderer,
         private readonly Logger $logger,
         private readonly \App\Service\AdminNotifier $notifier,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -894,8 +895,7 @@ final class RenewalController
             return $response->withStatus(302)->withHeader('Location', '/paiement/retour/' . $order['checkout_reference']);
         }
 
-        $uri = $request->getUri();
-        $returnUrl = $uri->getScheme() . '://' . $uri->getAuthority() . '/paiement/retour/' . $order['checkout_reference'];
+        $returnUrl = $this->publicUrl->to('/paiement/retour/' . $order['checkout_reference']);
         try {
             $checkout = $this->sumup->createCheckout(
                 $order['checkout_reference'],

@@ -51,6 +51,8 @@ final class ProspectController
         private readonly PhpRenderer $renderer,
         private readonly Logger $logger,
         private readonly \App\Service\AdminNotifier $notifier,
+        private readonly \App\Support\PublicUrl $publicUrl,
+        private readonly \App\Service\SignupRateLimiter $signupLimiter,
     ) {
     }
 
@@ -86,6 +88,15 @@ final class ProspectController
 
         if ($errors !== []) {
             return $this->renderStart($response, $body, $errors);
+        }
+
+        // Before the BJ lookup and the email below: both are what an
+        // unthrottled form would let anyone repeat at will.
+        $ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? '');
+        if (!$this->signupLimiter->attempt(mb_strtolower((string) $person['email']), $ip)) {
+            return $this->renderStart($response, $body, [
+                'Trop de demandes en peu de temps. Merci de réessayer dans quelques minutes.',
+            ]);
         }
 
         if ($this->findBjUserByEmail($person['email']) !== null) {
@@ -961,8 +972,7 @@ final class ProspectController
 
     private function baseUrl(Request $request): string
     {
-        $uri = $request->getUri();
-        return $uri->getScheme() . '://' . $uri->getAuthority();
+        return $this->publicUrl->base();
     }
 
     /** Tells the club a new application waits on its decision (AdminNotifier), with who and which formula. */

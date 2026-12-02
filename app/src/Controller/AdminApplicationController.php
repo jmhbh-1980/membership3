@@ -39,6 +39,7 @@ final class AdminApplicationController
         private readonly PhpRenderer $renderer,
         private readonly Db $db,
         private readonly Logger $logger,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -483,7 +484,6 @@ final class AdminApplicationController
 
     private function baseUrl(Request $request): string
     {
-        $uri = $request->getUri();
-        return $uri->getScheme() . '://' . $uri->getAuthority();
+        return $this->publicUrl->base();
     }
 }

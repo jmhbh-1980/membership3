@@ -421,23 +421,43 @@ class FulfillmentService
         $entry = $schedule[$entryIndex];
         $bjUserId = (int) $order['bj_user_id'];
         $installmentCount = (int) $plan['installment_count'];
+        $renewalIntent = json_decode((string) $plan['renewal_intent'], true) ?: [];
 
-        $user = $this->bj->get('users/' . $bjUserId)['user'];
-        $newPaidAmount = round((float) ($user['subscription_paid_amount'] ?? 0) + (float) $order['amount'], 2);
+        // A couple plan covers both partners: installment 1 (fulfillRenewal())
+        // set both end dates to the next due date, so every later installment
+        // must push both, or the partner lapses while the plan is being paid.
+        // The amount is split the same way fulfillRenewal() splits it.
+        $userIds = [$bjUserId];
+        if (!empty($renewalIntent['isCouple']) && (int) ($renewalIntent['partnerBjUserId'] ?? 0) > 0) {
+            $userIds[] = (int) $renewalIntent['partnerBjUserId'];
+        }
+        $count = count($userIds);
+        $shareCents = (int) round($order['amount'] * 100 / $count);
+
         // Short form, no reason: installment 1 went through fulfillRenewal()
         // and already recorded it in full; repeating it on every installment
         // would only push older history out of BJ's 1000-character field.
         $exceptionNote = self::residenceExceptionNote(self::residenceOf($order), self::pricingResidenceOf($order), '');
         $notes = 'Versement ' . $number . '/' . $installmentCount . ' — Renouvellement en ligne #' . $order['id']
             . ($exceptionNote !== '' ? ' | ' . $exceptionNote : '');
-        $existingNotes = trim((string) ($user['subscription_notes'] ?? ''));
-        $combinedNotes = $existingNotes !== '' ? $notes . "\n" . $existingNotes : $notes;
 
-        $this->bj->patch('users/' . $bjUserId, [
-            'subscription_date_end'    => $entry['extends_to'],
-            'subscription_paid_amount' => $newPaidAmount,
-            'subscription_notes'       => mb_substr($combinedNotes, 0, 1000),
-        ]);
+        $user = [];
+        foreach ($userIds as $i => $userId) {
+            $amountShare = $i === 0
+                ? ($order['amount'] * 100 - $shareCents * ($count - 1)) / 100
+                : $shareCents / 100;
+            $bjUser = $this->bj->get('users/' . $userId)['user'];
+            if ($i === 0) {
+                $user = $bjUser; // the payer: invoice billing address below
+            }
+            $existingNotes = trim((string) ($bjUser['subscription_notes'] ?? ''));
+            $combinedNotes = $existingNotes !== '' ? $notes . "\n" . $existingNotes : $notes;
+            $this->bj->patch('users/' . $userId, [
+                'subscription_date_end'    => $entry['extends_to'],
+                'subscription_paid_amount' => round((float) ($bjUser['subscription_paid_amount'] ?? 0) + $amountShare, 2),
+                'subscription_notes'       => mb_substr($combinedNotes, 0, 1000),
+            ]);
+        }
 
         $schedule[$entryIndex]['status'] = 'charged';
         $this->installmentPlans->updateSchedule((int) $plan['id'], $schedule);
@@ -452,7 +472,6 @@ class FulfillmentService
 
         $invoiceAttachments = [];
         try {
-            $renewalIntent = json_decode((string) $plan['renewal_intent'], true) ?: [];
             $season = new Season((int) $plan['season_start_year']);
             $subscription = $this->pricing->subscription((string) $renewalIntent['subscriptionType'], $season);
             $context = [
@@ -514,6 +533,16 @@ class FulfillmentService
             $this->orders->update((int) $order['id'], ['meta' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
             $this->notifier->duplicatePayment($order);
             return;
+        }
+
+        // Group lessons are what the order paid for, frozen at checkout (see
+        // PaymentController::startCheckout()) — never the application's live
+        // lessons_count, which the applicant can still raise from the cart
+        // after the checkout was priced. Orders that predate the freeze fall
+        // back to the application.
+        $orderMeta = json_decode((string) ($order['meta'] ?? '{}'), true) ?: [];
+        if (array_key_exists('lessonsCount', $orderMeta)) {
+            $app['lessons_count'] = (int) $orderMeta['lessonsCount'];
         }
 
         $people = $this->applications->people((int) $app['id']);

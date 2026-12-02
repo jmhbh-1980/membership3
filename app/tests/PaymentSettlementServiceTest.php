@@ -375,4 +375,63 @@ final class PaymentSettlementServiceTest extends TestCase
 
         self::assertFalse($service->confirmBankTransfer($order));
     }
+    public function testAPaymentOnAnOrderCanceledBeforeFulfillmentAlertsTheClubOnce(): void
+    {
+        // An admin canceled a pending order, the member paid the still-open
+        // checkout anyway: nothing may be fulfilled, but the money must not
+        // vanish silently either.
+        $order = ['id' => 7, 'status' => 'canceled', 'fulfilled_at' => null, 'checkout_reference' => 'ref-7', 'meta' => '{}', 'kind' => 'renewal', 'amount' => 169.0];
+        $sumup = $this->createMock(SumUpService::class);
+        $sumup->method('checkoutStatus')->willReturn(['status' => 'PAID', 'transactionCode' => 'TX7', 'url' => null]);
+        $orders = $this->createMock(OrderRepository::class);
+        $orders->method('transition')->willReturn(false);
+        $orders->method('findById')->with(7)->willReturn($order);
+        $orders->expects(self::once())->method('update')->with(7, self::callback(
+            fn (array $f) => (json_decode($f['meta'], true)['paidAfterClose'] ?? false) === true,
+        ));
+        $fulfillment = $this->createMock(FulfillmentService::class);
+        $fulfillment->expects(self::never())->method('fulfill');
+        $notifier = $this->createMock(AdminNotifier::class);
+        $notifier->expects(self::once())->method('paidAfterClose');
+
+        $this->service($orders, $sumup, $fulfillment, null, $notifier)->settle($order);
+    }
+
+    public function testAPaymentOnAClosedOrderIsOnlyAlertedOnce(): void
+    {
+        $order = ['id' => 7, 'status' => 'canceled', 'fulfilled_at' => null, 'checkout_reference' => 'ref-7', 'meta' => '{"paidAfterClose":true}', 'kind' => 'renewal', 'amount' => 169.0];
+        $sumup = $this->createMock(SumUpService::class);
+        $sumup->method('checkoutStatus')->willReturn(['status' => 'PAID', 'transactionCode' => 'TX7', 'url' => null]);
+        $orders = $this->createMock(OrderRepository::class);
+        $orders->method('transition')->willReturn(false);
+        $orders->method('findById')->willReturn($order);
+        $orders->expects(self::never())->method('update');
+        $notifier = $this->createMock(AdminNotifier::class);
+        $notifier->expects(self::never())->method('paidAfterClose');
+
+        $this->service($orders, $sumup, $this->createMock(FulfillmentService::class), null, $notifier)->settle($order);
+    }
+
+    public function testARefundedOrFulfilledThenCanceledOrderRaisesNoAlert(): void
+    {
+        // These were paid and fulfilled normally; SumUp still says PAID for them.
+        foreach ([
+            ['status' => 'refunded', 'fulfilled_at' => '2026-10-01 10:00:00'],
+            ['status' => 'processed', 'fulfilled_at' => '2026-10-01 10:00:00'],
+            ['status' => 'canceled', 'fulfilled_at' => '2026-10-01 10:00:00'],
+        ] as $state) {
+            $order = $state + ['id' => 8, 'checkout_reference' => 'ref-8', 'meta' => '{}', 'kind' => 'renewal', 'amount' => 169.0];
+            $sumup = $this->createMock(SumUpService::class);
+            $sumup->method('checkoutStatus')->willReturn(['status' => 'PAID', 'transactionCode' => 'TX8', 'url' => null]);
+            $orders = $this->createMock(OrderRepository::class);
+            $orders->method('transition')->willReturn(false);
+            $orders->method('findById')->willReturn($order);
+            $notifier = $this->createMock(AdminNotifier::class);
+            $notifier->expects(self::never())->method('paidAfterClose');
+            $fulfillment = $this->createMock(FulfillmentService::class);
+            $fulfillment->expects(self::never())->method('fulfill');
+
+            $this->service($orders, $sumup, $fulfillment, null, $notifier)->settle($order);
+        }
+    }
 }

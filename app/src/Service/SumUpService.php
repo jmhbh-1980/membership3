@@ -100,6 +100,24 @@ class SumUpService
         ];
     }
 
+    /**
+     * Deactivates a checkout so it can no longer be paid (SumUp
+     * `DELETE /checkouts/{id}`) — used when an admin cancels the order.
+     * Best effort: a failure is logged, and settle() still catches a payment
+     * that lands on a canceled order and alerts the club.
+     */
+    public function deactivateCheckout(string $checkoutId): void
+    {
+        if ($this->isDevMode() || $checkoutId === '') {
+            return;
+        }
+        try {
+            $this->request('DELETE', '/checkouts/' . rawurlencode($checkoutId));
+        } catch (RuntimeException $e) {
+            $this->logger->error('sumup', 'Checkout deactivation failed', ['checkout_id' => $checkoutId, 'error' => $e->getMessage()]);
+        }
+    }
+
     /** Registers a SumUp customer to later attach a tokenized card to. $customerId is ours to choose. */
     public function createCustomer(string $customerId): void
     {

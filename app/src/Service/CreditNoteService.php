@@ -265,7 +265,8 @@ final class CreditNoteService
                         ['competitor' => (bool) ($people[2]['competitor'] ?? false), 'licenceRemoved' => (bool) ($people[2]['licence_removed'] ?? false)],
                     ]
                     : [['competitor' => (bool) $people[1]['competitor'], 'licenceRemoved' => (bool) $people[1]['licence_removed']]],
-                'lessonsCount'    => (int) $app['lessons_count'],
+                // Frozen on the order at checkout when present (FulfillmentService::fulfillJoin()).
+                'lessonsCount'    => (int) ((json_decode((string) ($order['meta'] ?? '{}'), true) ?: [])['lessonsCount'] ?? $app['lessons_count']),
                 'summerPack'      => (bool) $app['summer_pack'],
                 'studentDiscount' => $studentDiscount,
                 'promo'           => $promo,

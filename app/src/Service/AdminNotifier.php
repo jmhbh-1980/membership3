@@ -119,6 +119,19 @@ class AdminNotifier
         );
     }
 
+    public function paidAfterClose(array $order): void
+    {
+        $this->send(
+            'paid_after_close',
+            'Paiement reçu sur une commande annulée — #' . (int) $order['id'],
+            ['La commande #' . (int) $order['id'] . ' (' . self::kindLabel($order) . ', ' . self::amount($order)
+                . ') a été payée sur SumUp alors qu\'elle était annulée. Rien n\'a été finalisé.',
+             'Remboursez le paiement dans SumUp ou contactez l\'adhérent.'],
+            '/admin/commandes/' . (int) $order['id'],
+            'Voir la commande',
+        );
+    }
+
     public function installmentFailed(int $bjUserId, string $who, float $amount): void
     {
         $this->send(

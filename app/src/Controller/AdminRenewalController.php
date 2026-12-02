@@ -47,6 +47,7 @@ final class AdminRenewalController
         private readonly Logger $logger,
         private readonly CoupleLinks $couples,
         private readonly UploadService $uploads,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -321,7 +322,7 @@ final class AdminRenewalController
             $byId[$member['user_id']] = $member;
         }
 
-        $baseUrl = $request->getUri()->getScheme() . '://' . $request->getUri()->getAuthority();
+        $baseUrl = $this->publicUrl->base();
         $sent = 0;
         foreach ($selectedIds as $id) {
             $member = $byId[$id] ?? null;

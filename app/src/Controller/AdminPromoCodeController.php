@@ -55,6 +55,7 @@ final class AdminPromoCodeController
         private readonly Db $db,
         private readonly Logger $logger,
         private readonly CoupleLinks $couples,
+        private readonly \App\Support\PublicUrl $publicUrl,
     ) {
     }
 
@@ -272,8 +273,7 @@ final class AdminPromoCodeController
 
     private function baseUrl(Request $request): string
     {
-        $uri = $request->getUri();
-        return $uri->getScheme() . '://' . $uri->getAuthority();
+        return $this->publicUrl->base();
     }
 
     public function activate(Request $request, Response $response, array $args): Response
